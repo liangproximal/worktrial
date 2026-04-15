@@ -1,0 +1,9 @@
+schema_version = "1.1"
+name = "liang/spsc-queue"
+description = "Implement a fast single-producer single-consumer queue — optimize to beat a naive mutex baseline"
+
+[environment]
+cpus = 2
+memory_mb = 2048
+build_timeout_sec = 900
+allow_internet = false

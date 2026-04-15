@@ -1,0 +1,7 @@
+services:
+  main:
+    cpuset: "0,1"
+    cap_add:
+      - SYS_NICE
+    security_opt:
+      - seccomp:unconfined

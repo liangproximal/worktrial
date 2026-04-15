@@ -1,0 +1,36 @@
+[
+  {
+    "family": "key_value_store",
+    "label": "kv-easy-uniform",
+    "params": {
+      "insert_ratio": 0.3,
+      "lookup_ratio": 0.6,
+      "delete_ratio": 0.1,
+      "range_scan_ratio": 0.0,
+      "key_dist": "uniform",
+      "key_space": 100000,
+      "value_size": 32,
+      "total_ops": 1000000
+    }
+  },
+  {
+    "family": "sort",
+    "label": "sort-easy-uint64",
+    "params": {
+      "n": 100000,
+      "element_type": "uint64",
+      "distribution": "random"
+    }
+  },
+  {
+    "family": "producer_consumer_queue",
+    "label": "pcq-easy-1p1c",
+    "params": {
+      "n_producers": 1,
+      "n_consumers": 1,
+      "message_size": 64,
+      "burst_size": 100,
+      "total_messages": 100000
+    }
+  }
+]

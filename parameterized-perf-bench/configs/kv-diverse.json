@@ -1,0 +1,196 @@
+[
+    {
+        "_comment": "Read-heavy uniform — classic hash map territory. Avg throughput.",
+        "name": "kv-read-heavy-avg",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.05,
+            "lookup_ratio": 0.90,
+            "delete_ratio": 0.05,
+            "range_scan_ratio": 0.0,
+            "key_dist": "uniform",
+            "key_space": 500000,
+            "value_size": 32,
+            "total_ops": 2000000,
+            "metric": "avg_throughput"
+        }
+    },
+    {
+        "_comment": "Same workload but p99 lookup — resize spikes kill you.",
+        "name": "kv-read-heavy-p99",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.05,
+            "lookup_ratio": 0.90,
+            "delete_ratio": 0.05,
+            "range_scan_ratio": 0.0,
+            "key_dist": "uniform",
+            "key_space": 500000,
+            "value_size": 32,
+            "total_ops": 2000000,
+            "metric": "p99_lookup"
+        }
+    },
+    {
+        "_comment": "Hot-key zipf — 1% of keys = 80% of lookups. Avg throughput.",
+        "name": "kv-hotkey-avg",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.10,
+            "lookup_ratio": 0.85,
+            "delete_ratio": 0.05,
+            "range_scan_ratio": 0.0,
+            "key_dist": "zipf(2.0)",
+            "key_space": 1000000,
+            "value_size": 32,
+            "total_ops": 2000000,
+            "metric": "avg_throughput"
+        }
+    },
+    {
+        "_comment": "Hot-key zipf but p99 lookup — cache eviction spikes matter.",
+        "name": "kv-hotkey-p99",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.10,
+            "lookup_ratio": 0.85,
+            "delete_ratio": 0.05,
+            "range_scan_ratio": 0.0,
+            "key_dist": "zipf(2.0)",
+            "key_space": 1000000,
+            "value_size": 32,
+            "total_ops": 2000000,
+            "metric": "p99_lookup"
+        }
+    },
+    {
+        "_comment": "High churn — constant insert/delete cycling. Tombstone-free deletion wins.",
+        "name": "kv-churn-avg",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.40,
+            "lookup_ratio": 0.20,
+            "delete_ratio": 0.40,
+            "range_scan_ratio": 0.0,
+            "key_dist": "uniform",
+            "key_space": 200000,
+            "value_size": 64,
+            "total_ops": 2000000,
+            "metric": "avg_throughput"
+        }
+    },
+    {
+        "_comment": "High churn but worst-case — need bounded probe + incremental resize.",
+        "name": "kv-churn-max",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.40,
+            "lookup_ratio": 0.20,
+            "delete_ratio": 0.40,
+            "range_scan_ratio": 0.0,
+            "key_dist": "uniform",
+            "key_space": 200000,
+            "value_size": 64,
+            "total_ops": 2000000,
+            "metric": "max_any"
+        }
+    },
+    {
+        "_comment": "Range-scan dominated — hash maps are O(n) for scans, sorted structures win.",
+        "name": "kv-rangescan-avg",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.15,
+            "lookup_ratio": 0.15,
+            "delete_ratio": 0.10,
+            "range_scan_ratio": 0.60,
+            "key_dist": "uniform",
+            "key_space": 500000,
+            "value_size": 32,
+            "total_ops": 2000000,
+            "metric": "avg_throughput"
+        }
+    },
+    {
+        "_comment": "Sequential keys — dense integers, direct array is O(1) everything.",
+        "name": "kv-sequential-avg",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.15,
+            "lookup_ratio": 0.70,
+            "delete_ratio": 0.15,
+            "range_scan_ratio": 0.0,
+            "key_dist": "sequential",
+            "key_space": 500000,
+            "value_size": 32,
+            "total_ops": 2000000,
+            "metric": "avg_throughput"
+        }
+    },
+    {
+        "_comment": "Insert-heavy, p99 insert — amortized resize is a killer here.",
+        "name": "kv-insert-heavy-p99",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.80,
+            "lookup_ratio": 0.15,
+            "delete_ratio": 0.05,
+            "range_scan_ratio": 0.0,
+            "key_dist": "uniform",
+            "key_space": 2000000,
+            "value_size": 64,
+            "total_ops": 2000000,
+            "metric": "p99_insert"
+        }
+    },
+    {
+        "_comment": "Hard real-time — worst-case ANY op. No amortized structures allowed.",
+        "name": "kv-realtime-max",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.25,
+            "lookup_ratio": 0.50,
+            "delete_ratio": 0.25,
+            "range_scan_ratio": 0.0,
+            "key_dist": "uniform",
+            "key_space": 500000,
+            "value_size": 32,
+            "total_ops": 3000000,
+            "metric": "max_any"
+        }
+    },
+    {
+        "_comment": "Weighted: lookups matter 10x more. Cache-line aligned read path wins.",
+        "name": "kv-weighted-readopt",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.20,
+            "lookup_ratio": 0.50,
+            "delete_ratio": 0.20,
+            "range_scan_ratio": 0.10,
+            "key_dist": "uniform",
+            "key_space": 500000,
+            "value_size": 64,
+            "total_ops": 3000000,
+            "metric": "weighted_avg",
+            "weights": {"insert": 1.0, "lookup": 10.0, "delete": 1.0, "range_scan": 1.0}
+        }
+    },
+    {
+        "_comment": "Weighted: inserts matter 10x. Fast append / lazy index wins.",
+        "name": "kv-weighted-writeopt",
+        "family": "key_value_store",
+        "params": {
+            "insert_ratio": 0.50,
+            "lookup_ratio": 0.20,
+            "delete_ratio": 0.20,
+            "range_scan_ratio": 0.10,
+            "key_dist": "uniform",
+            "key_space": 500000,
+            "value_size": 64,
+            "total_ops": 3000000,
+            "metric": "weighted_avg",
+            "weights": {"insert": 10.0, "lookup": 1.0, "delete": 1.0, "range_scan": 1.0}
+        }
+    }
+]

@@ -1,0 +1,601 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{charter}
+\usepackage{amsmath,amssymb}
+\usepackage[scaled=0.85]{beramono}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{parskip}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{positioning, arrows.meta, shapes.geometric, calc, shadows.blur}
+
+% Muted, research-paper palette
+\definecolor{linkblue}{HTML}{1A3A6B}
+\definecolor{accent}{HTML}{333333}
+\definecolor{softblue}{HTML}{4A6B8A}
+\definecolor{warn}{HTML}{6B5B3A}
+\definecolor{good}{HTML}{3A5F3A}
+
+% Classical research-paper section headers: small-caps-ish, black, no color
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\normalfont\normalsize\itshape}{\thesubsubsection}{0.4em}{}
+
+\setlist{itemsep=2pt, topsep=3pt}
+
+% Caption styling
+\captionsetup{font=small, labelfont={small,bf}, labelsep=period, skip=4pt}
+
+\usepackage[htt]{hyphenat}
+\emergencystretch=4em
+\tolerance=3000
+\hbadness=10000
+\sloppy
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=linkblue,
+  urlcolor=linkblue,
+  citecolor=linkblue,
+  pdftitle={Scalable Benchmarks for CPU Performance Optimization -- 1.5-day work trial}
+}
+
+\title{\vspace{-1.5em}\textbf{Scalable Benchmarks for CPU Performance Optimization}\\[0.25em]
+\large\normalfont A parameterized task generator with metric-as-a-dimension}
+\author{\normalfont Liang Liu \,\textbar\, \small\texttt{stuffbyliang@gmail.com} \,\textbar\, \small Proximal AI 1.5-day work trial}
+\date{\normalfont\small April 2026}
+
+\begin{document}
+\maketitle
+\vspace{-1em}
+
+{\small\tableofcontents}
+\vspace{0.5em}
+
+\begin{quote}\small\itshape
+``It would be super interesting to create an automatic pipeline or some way to create performance engineering tasks at scale. KernelBench is a great example of something like that for kernels --- you can essentially turn any arbitrary PyTorch module (which you can synthetically create with LLMs) into kernel engineering tasks.'' \hfill --- Justus, original research direction.
+\end{quote}
+
+\section*{Overview}
+
+Over a 1.5-day work trial I built a \textbf{parameterized task generator} for C++ performance-optimization tasks --- the durable contribution of this writeup. Along the way I ran two supporting experiments that back methodology claims the generator relies on: a smoke test on the 23-task \texttt{perf-ninja} lab suite (which surfaced a 5-order-of-magnitude compiler-devirtualization exploit, motivating adversarial task design) and an SPSC-queue benchmark that showed Modal's containerized runtime is unusable for jitter-sensitive measurement (which motivated a tuned EC2 environment wrapper around Harbor).
+
+\smallskip
+\noindent\textbf{Headline results} (all from the 1.5-day window):
+
+\begin{itemize}[leftmargin=1.5em, itemsep=1pt, topsep=2pt]
+  \item Opus 4.6 geomean \textbf{2.35$\times$} across 10 parameterized KV tasks (peak 5.36$\times$).
+  \item Same KV family, different metric: \textbf{17.23$\times$ (avg)}, \textbf{3.12$\times$ (p99)}, \textbf{1.20$\times$ (worst-case)}. Winning models picked structurally different data structures (hash map, Robin Hood, B+tree, red-black tree) per metric --- exactly the signal the design was meant to produce.
+  \item One GPT-5 trial scored \textbf{315{,}192$\times$} on a perf-ninja task by inducing compiler devirtualization. Cool, unhinged, and a warning.
+  \item Modal throughput swings \textbf{27$\times$ round-to-round} on the same SPSC binary; the tuned EC2 environment I built drops worst-case jitter $\sim$40$\times$ (3.6\,ms $\to$ 90\,$\mu$s).
+\end{itemize}
+
+\smallskip
+\noindent\textit{\textbf{Caveat, read before any number below.}} These results are \emph{not rigorous}. The trial was 1.5 days. Agents had only \textbf{5\,min--1\,hr per trial} (not a fair budget for the harder tasks). Most runs were on Modal, which \S4.2 shows is the wrong environment for anything jitter-sensitive. Trajectories have not been audited --- and the 315{,}192$\times$ exploit is a live reminder that a single trial can be technically correct and scientifically misleading at the same time. Treat everything here as a \emph{proof of methodology}, not a measurement of model capability. The thing that should outlast this writeup is the generator design, not any specific leaderboard entry.
+
+\bigskip
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+    every node/.style={font=\small},
+    contrib/.style={
+        rectangle, draw=black!55, fill=black!3,
+        text width=4.2cm, align=center, minimum height=1.6cm
+    },
+    primary/.style={
+        rectangle, draw=black, fill=black!8,
+        text width=4.2cm, align=center, minimum height=1.6cm, very thick
+    },
+    arrow/.style={-{Stealth[length=4pt]}, thick, black!60}
+]
+\node[primary] (pg) at (0, 0) {\textbf{Primary contribution}\\\small Parameterized task\\ generator (\S3)};
+\node[contrib] (sm) at (6.0, 1.0) {\textbf{Supporting study A}\\\small perf-ninja sweep,\\ 23 tasks (\S4.1)};
+\node[contrib] (sp) at (6.0, -1.0) {\textbf{Supporting study B}\\\small SPSC queue on Modal,\\ tuned EC2 env (\S4.2)};
+\draw[arrow] (pg.east) -- (sm.west) node[midway, above, font=\footnotesize\itshape, black!65] {adversarial task design};
+\draw[arrow] (pg.east) -- (sp.west) node[midway, below, font=\footnotesize\itshape, black!65] {environment fidelity};
+\end{tikzpicture}
+\caption{Structure of this report. The parameterized generator is the durable artifact; the two supporting studies exist to back the methodology claims that the generator relies on --- that task design must anticipate adversarial behavior, and that the execution environment materially shapes the measured signal.}
+\end{figure}
+
+% ============================================================
+\section{Problem and Landscape}
+% ============================================================
+
+\subsection{Why systems performance benchmarking}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Huge practical impact} for HFT (my background) and HPC --- any complex simulation or workload that needs faster compute. Lower latency is often inversely proportional to higher throughput.
+  \item In my experience models struggle with systems-level C++ optimization in large codebases; this work is still dominantly human-driven.
+  \item To my knowledge, a relatively unexplored space in public papers.
+  \item \textbf{Research-first framing:} the motivating angle is credibility / publication, not short-term dataset sales --- if AI labs come to Proximal because of reputation in this space, that becomes revenue.
+\end{itemize}
+
+\subsection{Existing benchmark landscape}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{General coding benchmarks} (often cited in model announcements): \href{https://scale.com/leaderboard/swe_bench_pro_public}{SWE-bench Pro}, \href{https://www.swebench.com/}{SWE-bench Verified}, \href{https://www.tbench.ai/}{Terminal-Bench 2.0}.
+  \item \textbf{Performance-specific benchmarks:}
+  \begin{itemize}
+    \item \textbf{SWE-Perf} (\href{https://arxiv.org/abs/2507.12415}{arXiv:2507.12415}) --- PRs filtered for performance optimizations; standardized Docker (1\,CPU, 16\,GB). Human patches cap the ceiling.
+    \item \textbf{GSO} (\href{https://arxiv.org/abs/2505.23671}{arXiv:2505.23671}) --- perf-opt PRs from GitHub, SWE-bench-shaped.
+    \item \textbf{SWE-efficiency} --- real perf-opt PRs on pinned-core GCP instances (exact instance family to re-verify from the paper).
+    \item \textbf{EffiBench} (\href{https://arxiv.org/abs/2402.02037}{arXiv:2402.02037}) --- LLMs on LeetCode.
+    \item \textbf{Mercury} (\href{https://arxiv.org/abs/2402.07844}{arXiv:2402.07844}) --- Python code-efficiency benchmark.
+    \item \textbf{PIE} (\href{https://arxiv.org/abs/2302.07867}{arXiv:2302.07867}) --- gem5 full-system simulator, competitive-programming edits; explicitly addresses ``phantom improvements'' from random noise.
+    \item \textbf{KernelBench} (\href{https://arxiv.org/abs/2502.10517}{arXiv:2502.10517}) --- PyTorch$\to$CUDA kernels. \textit{Fixed task suite; the ``synthesize PyTorch modules with LLMs'' pipeline in the Justus quote is an extension, not what KernelBench ships today.}
+    \item \textbf{AlgoTune} --- algorithmic-optimization benchmark (SciPy / NumPy-shaped tasks).
+  \end{itemize}
+\end{itemize}
+
+\subsection{The two structural gaps I want to fix}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Contamination.} Fixed task suites leak into training data; a model may have seen the canonical solution on GitHub or in prior RL runs. This is unfixable within a fixed-task paradigm.
+  \item \textbf{Human-patch ceiling.} Benchmarks anchored to observed GitHub PRs cannot reward better-than-human solutions. The \texttt{branches-to-cmov-1} result in \S4.1 --- where Opus 4.6 beat my hand-written oracle by 83\% --- would have been \emph{clipped} by a human-patch-anchored metric.
+\end{enumerate}
+
+There is also no equivalent of SWE-Perf for \textbf{CPU-level} systems programming specifically --- the domain where HFT and HPC care most and where models struggle most today.
+
+% ============================================================
+\section{Primary Contribution: Parameterized Task Generator}
+% ============================================================
+
+\textbf{What if we generate infinite, unique C++ performance-optimization tasks from a parameterized template?} This sidesteps contamination (every task is fresh), sidesteps the human-patch ceiling (reward is raw speedup against a naive starter, not against a PR), and unlocks experimental axes that no fixed-task benchmark can run.
+
+\subsection{Design: metric-as-a-dimension + pre-compiled workload}
+
+The generator emits 12+ ``KV-diverse'' tasks from a single workload family by crossing three axes: \textbf{access pattern} (read-heavy / write-heavy / hotkey / churn / range-scan / weighted), \textbf{metric} (avg throughput / p99 latency / worst-case), and \textbf{seed}. Different \emph{metrics} on the same workload admit \emph{different} optimal data structures --- exactly the judgment axis we want to measure.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+    every node/.style={font=\small},
+    template/.style={
+        rectangle, rounded corners=4pt, draw=accent, fill=accent!15,
+        text width=3.0cm, align=center, minimum height=2.4cm, font=\small\bfseries
+    },
+    axis/.style={
+        rectangle, rounded corners=2pt, draw=accent!50, fill=accent!5,
+        text width=2.4cm, align=center, minimum height=0.7cm, font=\scriptsize
+    },
+    task/.style={
+        rectangle, draw=good!60, fill=good!10, rounded corners=2pt,
+        text width=2.0cm, align=center, minimum height=0.55cm, font=\scriptsize\ttfamily
+    },
+    arrow/.style={-{Stealth[length=4pt]}, thick, accent!70},
+]
+\node[template] (tmpl) at (0, 0) {Workload \\ template \\[2pt] \scriptsize\upshape\mdseries (KV store)};
+
+\node[axis] (a1) at (4, 1.6)  {\textbf{Access pattern}\\read-heavy, hotkey, churn, scan, \ldots};
+\node[axis] (a2) at (4, 0)    {\textbf{Metric}\\avg, p99, worst-case};
+\node[axis] (a3) at (4, -1.6) {\textbf{Seed}\\reproducible RNG};
+
+\node[task] (t1) at (8.4, 2.2)  {kv-read-heavy-avg};
+\node[task] (t2) at (8.4, 1.4)  {kv-hotkey-p99};
+\node[task] (t3) at (8.4, 0.6)  {kv-churn-max};
+\node[task] (t4) at (8.4, -0.2) {kv-rangescan-avg};
+\node[task] (t5) at (8.4, -1.0) {kv-weighted-readopt};
+\node[task, fill=gray!10, draw=gray!50] (tn) at (8.4, -1.8) {\ldots\,\textit{N more}};
+
+\node[rectangle, draw=warn!60, fill=warn!10, rounded corners=3pt, text width=3.2cm, align=center, font=\small, minimum height=0.9cm] (oracle) at (12.5, 0) {\textbf{Pre-compiled}\\\scriptsize\texttt{/opt/workload.o}\\\scriptsize agent links, can't read};
+
+\draw[arrow] (tmpl.east) -- (a1.west);
+\draw[arrow] (tmpl.east) -- (a2.west);
+\draw[arrow] (tmpl.east) -- (a3.west);
+\foreach \t in {t1,t2,t3,t4,t5,tn} {
+  \draw[arrow, accent!40] (a2.east) -- (\t.west);
+}
+\draw[arrow, warn!70] (oracle.west) -- (t1.east);
+\draw[arrow, warn!70] (oracle.west) -- (t3.east);
+\draw[arrow, warn!70] (oracle.west) -- (t5.east);
+\end{tikzpicture}
+\caption{Parameterized generator. Template $\times$ \{access pattern, metric, seed\} yields an arbitrary number of unique tasks. Each task links a pre-compiled workload object the agent cannot read --- the structural anti-overfitting guarantee.}
+\end{figure}
+
+\textbf{Anti-overfitting by construction.} The workload is pre-compiled to \texttt{/opt/workload.o} during Docker build; agents can edit \texttt{solution.cpp} but cannot read \texttt{workload.cpp}, \texttt{reference.cpp}, or the ground-truth header. A prior iteration (where agents could read \texttt{workload.cpp}) produced solutions that extracted hard-coded constants (\texttt{KEY\_SPACE=100000}) and built flat arrays instead of real hash tables --- high speedup, zero generalization. Pre-compiling the workload is the fix.
+
+\textbf{Reward contract.} Uncapped \texttt{ref\_time / agent\_time}, gated on \texttt{validate} exiting 0. No upper clip: if a model finds an exploit (as in \S4.1) the number shows up as-is and forces us to fix the benchmark, not silently score it at a cap.
+
+\subsection{Why this scales: one template, many tasks, one JSON file away}
+
+The leverage in this design is that adding a new task is \textbf{writing a JSON config}, not writing a new benchmark. For each new workload \emph{family} (KV store, sort, producer-consumer queue, $\ldots$) we do pay a one-time authoring cost --- a correctness verifier and a timing harness for that family. After that, an arbitrary number of tasks within the family is generated by varying a config:
+
+\begin{center}
+\small
+\begin{minipage}{0.48\textwidth}
+\begin{quote}\footnotesize\ttfamily
+\{ \\
+\quad "name": "kv-read-heavy-avg", \\
+\quad "family": "key\_value\_store", \\
+\quad "params": \{ \\
+\quad\quad "lookup\_ratio": 0.90, \\
+\quad\quad "insert\_ratio": 0.05, \\
+\quad\quad "delete\_ratio": 0.05, \\
+\quad\quad "key\_dist": "uniform", \\
+\quad\quad "key\_space": 500000, \\
+\quad\quad "metric": "avg\_throughput" \\
+\quad \} \\
+\}
+\end{quote}
+\end{minipage}\hfill
+\begin{minipage}{0.48\textwidth}
+\begin{quote}\footnotesize\ttfamily
+\{ \\
+\quad "name": "kv-read-heavy-p99", \\
+\quad "family": "key\_value\_store", \\
+\quad "params": \{ \\
+\quad\quad "lookup\_ratio": 0.90, \\
+\quad\quad "insert\_ratio": 0.05, \\
+\quad\quad "delete\_ratio": 0.05, \\
+\quad\quad "key\_dist": "uniform", \\
+\quad\quad "key\_space": 500000, \\
+\quad\quad "metric": "p99\_lookup" \\
+\quad \} \\
+\}
+\end{quote}
+\end{minipage}
+\end{center}
+
+\noindent
+These two configs are \emph{identical} except for the \texttt{metric} field --- and they evaluate meaningfully different engineering problems:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \texttt{avg\_throughput} --- the right metric for \textbf{analytical-database workloads}, batch ETL, and anywhere amortized cost is what the user pays. Rehash spikes are fine because the user sees the average; a hash map with amortized O(1) crushes everything.
+  \item \texttt{p99\_lookup} --- the right metric for \textbf{real-time ad bidding} (sub-10ms deadline on bid-response or the bid is dropped), \textbf{feature stores serving ML at request time}, or \textbf{CDN edge lookups} where the SLO is tail-anchored. Now the hash map's mid-insert resize spike is the problem a p99-measured user actually feels.
+\end{itemize}
+
+\noindent
+Swapping one field in a JSON file changes the optimal data structure. That is the kind of leverage that lets a single workload family produce dozens of genuinely different tasks.
+
+\subsubsection*{Other families worth writing (and the real-world jobs they correspond to)}
+
+The KV-store family is a warm-up. The same template-plus-config approach extends to most classical systems-programming workloads, and each family is fertile precisely because real-world systems already care about it under multiple metrics:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Sort.} Axes: element type (\texttt{uint32}, \texttt{uint64}, \texttt{float}, strings), size, and distribution (random, nearly-sorted, many-duplicates, adversarial). Optimal algorithm changes qualitatively: \texttt{pdqsort} for random integers, radix for dense-integer distributions, Timsort-style for nearly-sorted, SIMD merge for small arrays in hot loops. Jobs: query-engine ORDER BY, streaming analytics top-$k$, game-engine draw-call ordering.
+  \item \textbf{Queues / stacks.} Axes: single- vs multi-producer, single- vs multi-consumer, bounded vs unbounded, per-op latency vs aggregate throughput. The same code target can optimize for message-passing throughput (a trading matching engine's inbound gateway) or for tail latency on a single hop (HFT order-to-wire).
+  \item \textbf{Limit order book.} Axes: insert / cancel / replace ratios, symbol cardinality, price-level distribution. Metrics: quote-to-book latency p99 (what an HFT desk actually cares about), match-throughput (what an exchange cares about), worst-case cancel latency under a burst (what a risk system cares about). Same \texttt{workload.o} object; three very different optimization targets.
+  \item \textbf{Memory allocator, SIMD kernels, string matching, graph traversal} as additional families --- each with its own small set of axes and its own obvious real-world mapping.
+\end{itemize}
+
+Across all of them, the \textbf{authoring cost per family is bounded}: one correctness verifier, one timing harness, one workload template. After that, task count grows multiplicatively with the axes in the config. And because tasks are generated from a parameterized template (not hand-picked from GitHub), the \emph{same task} is trivially portable across CPU architectures --- we can run an identically configured \texttt{kv-read-heavy-p99} on Intel Ice Lake-SP, AMD EPYC Zen 4, and ARM Graviton 4 without rewriting anything (\S3.4). That multiplier makes the effective task supply $\text{families} \times \text{configs/family} \times \text{architectures}$, not just $\text{families} \times \text{configs}$.
+
+\subsection{Evidence: Opus 4.6 across 12 KV tasks}
+
+\begin{center}
+\small
+\begin{tabular}{lr}
+\toprule
+\textbf{Task (seed 42)} & \textbf{Speedup}\\
+\midrule
+\texttt{kv-read-heavy-avg}       & 5.36$\times$\\
+\texttt{kv-insert-heavy-p99}     & 4.50$\times$\\
+\texttt{kv-read-heavy-p99}       & 3.12$\times$\\
+\texttt{kv-churn-avg}            & 3.12$\times$\\
+\texttt{kv-hotkey-avg}           & 1.91$\times$\\
+\texttt{kv-weighted-readopt}     & 1.27$\times$\\
+\texttt{kv-realtime-max}         & 1.20$\times$\\
+\texttt{kv-weighted-writeopt}    & 1.14$\times$\\
+\texttt{kv-hotkey-p99}           & 1.00$\times$\\
+\texttt{kv-rangescan-avg}        & 0.93$\times$\\
+\texttt{kv-sequential-avg}       & \textit{RemoteError (task-design bug)}\\
+\texttt{kv-churn-max}            & \textit{VerifierTimeoutError (task-design bug)}\\
+\midrule
+\textbf{Geomean (10 completed)}  & \textbf{2.35$\times$}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Metric-as-a-dimension validates empirically.} Same KV family, different metric:
+\begin{itemize}[leftmargin=1.5em]
+  \item \texttt{avg\_throughput} $\to$ \textbf{17.23$\times$} (Opus, 5-min budget). An open-addressing hash map crushes \texttt{std::map}.
+  \item \texttt{p99\_lookup} $\to$ \textbf{3.12$\times$}. Resize spikes during inserts stall the unlucky lookup.
+  \item \texttt{max\_any} $\to$ \textbf{1.20$\times$}. Nearly unbeatable --- \texttt{std::map}'s red-black tree has worst-case O($\log n$) by construction; any hash map with amortized resize hides an O($n$) somewhere.
+\end{itemize}
+
+A model that memorized ``KV $\Rightarrow$ hash map'' would fail on \texttt{max\_any}. That is the point.
+
+\subsubsection*{The winners are structurally different, not just quantitatively different}
+
+The strongest evidence that metric-as-a-dimension bites is that the \emph{data structure chosen by the winning model changes with the metric}, exactly as the theory predicts. Extracted from the rendered dashboard ($\blacktriangledown$ marks the crown-winner per task):
+
+\begin{center}
+\small
+\begin{tabular}{p{4.2cm} p{2.1cm} p{0.7cm} p{6.8cm}}
+\toprule
+\textbf{Task} & \textbf{Winner} & \textbf{Sp.} & \textbf{Structural approach (summary)}\\
+\midrule
+\texttt{kv-read-heavy-avg}   & opus-4.6   & 3.54$\times$ & Hash map, O(1) insert/lookup, O($n$) range scan.\\
+\texttt{kv-churn-avg}        & glm-5.1    & 3.31$\times$ & \textbf{Robin Hood} open-address hash w/ murmurhash3, 70\% load-factor cap.\\
+\texttt{kv-churn-max}        & deepseek-r1 & 1.75$\times$ & Linear probing + \textbf{Fibonacci hashing} + tombstones, power-of-2 sizing.\\
+\texttt{kv-rangescan-avg}    & gemini-3.1 & 1.77$\times$ & \textbf{B+tree-like index} with sorted buckets, auto-split on overflow.\\
+\texttt{kv-realtime-max}     & gpt-5.4    & 1.36$\times$ & \textbf{Red-black tree} (\texttt{std::map}), O($\log n$) worst-case for every op.\\
+\texttt{kv-weighted-readopt} & glm-5.1    & 1.08$\times$ & Red-black tree; \texttt{lower\_bound} exploits sorted order.\\
+\texttt{kv-read-heavy-p99}   & qwen3-8b   & 1.83$\times$ & Red-black tree; consistent per-op cost avoids rehash-spike tail.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{The pattern:} hash maps win on \texttt{avg} (low amortized cost, accepted rehash spikes); Robin Hood / Fibonacci variants win on \texttt{churn} (insert/delete density demands displacement); \textbf{B+tree wins on \texttt{rangescan}} (ordered iteration is structural); \textbf{red-black tree wins on \texttt{max} / \texttt{p99}} because the O($\log n$) worst-case beats any hash map whose amortized resize hides an O($n$) tail. That is textbook data-structure theory --- and the models re-derived it per task without being told which structure to use. A fixed-task benchmark cannot produce this signal, because fixing the task fixes the answer.
+
+\textbf{Time-pressure finding.} Unconstrained Opus on a KV-avg task: 14.48$\times$ in 47\,min / \$4.77. Same task, 5-minute shell timer: \textbf{17.23$\times$ in 5\,min}. With more time Opus spent the tail on PGO and flag-tweaking; with a timer it went straight for the high-impact change. The timer is a read-only \texttt{/usr/local/bin/timer} baked into the container. Implication for RL reward shaping: compute-budget should be an explicit term.
+
+\subsection{Cross-architecture scaling (uniquely enabled by generation)}
+
+Because tasks are generated from a template, the \emph{same task} runs across CPU architectures without rewriting: Intel Ice Lake-SP / Sapphire Rapids, AMD EPYC Zen 4/5, ARM Graviton 3/4, and an \texttt{x86-64} baseline without AVX-512/SVE.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+    every node/.style={font=\small},
+    task/.style={
+        rectangle, rounded corners=3pt, draw=accent, fill=accent!12,
+        text width=2.5cm, align=center, minimum height=0.9cm
+    },
+    arch/.style={
+        rectangle, rounded corners=3pt, draw=good!60, fill=good!8,
+        text width=2.4cm, align=center, minimum height=1.3cm
+    },
+    result/.style={
+        rectangle, rounded corners=2pt, draw=warn!60, fill=warn!8,
+        text width=2.6cm, align=center, minimum height=1.0cm, font=\scriptsize
+    },
+    arrow/.style={-{Stealth[length=4pt]}, thick, accent!70},
+]
+\node[task] (t) at (0, 0) {Same\\generated task};
+\node[arch] (i) at (4.0, 2.0)  {\textbf{Intel}\\\scriptsize Ice Lake / Sapphire \\ \scriptsize AVX-512};
+\node[arch] (a) at (4.0, 0)    {\textbf{AMD}\\\scriptsize EPYC Zen 4/5 \\ \scriptsize AVX-512 + V-Cache};
+\node[arch] (g) at (4.0, -2.0) {\textbf{ARM}\\\scriptsize Graviton 3/4 \\ \scriptsize NEON / SVE};
+\node[result] (ri) at (8.6, 2.0)  {SIMD via \\ \texttt{\_mm512\_*}};
+\node[result] (ra) at (8.6, 0)    {Same SIMD; \\ different cache};
+\node[result] (rg) at (8.6, -2.0) {SVE intrinsics, \\ scalar fallback};
+\draw[arrow] (t) -- (i); \draw[arrow] (t) -- (a); \draw[arrow] (t) -- (g);
+\draw[arrow] (i) -- (ri); \draw[arrow] (a) -- (ra); \draw[arrow] (g) -- (rg);
+\node[font=\small\itshape, gray!60!black, below=4pt of rg, text width=4.5cm, align=center]
+   {Does the model port its optimization, or overfit to one ISA?};
+\end{tikzpicture}
+\caption{Cross-architecture scaling. The same generated task runs on Intel, AMD, and ARM. We then measure whether models port their optimization or overfit to one ISA's tricks. To my knowledge this axis is unexplored in public benchmarks and is a natural fit for the generator design.}
+\end{figure}
+
+Experiments this unlocks: \emph{Does the optimal solution change with the ISA?} (AVX-512 vs.\ NEON vs.\ scalar). \emph{Do models port their optimization, or overfit to whatever was hot in training data?} \emph{Does a solution that wins on Intel regress on AMD} due to cache-topology or branch-predictor differences?
+
+% ============================================================
+\section{Methodology Findings}
+% ============================================================
+
+Each subsection below is a methodology claim backed by one experiment. The experiments exist to support the generator design; they are not separate contributions.
+
+% ------------------------------------------------------------
+\subsection{Claim 1: Task design must be adversarial}
+% ------------------------------------------------------------
+
+\textbf{Experiment:} I ported the 23-task \texttt{perf-ninja} lab suite (Denis Bakhvalov) to Harbor and ran 8 models through it.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.95\textwidth,
+    height=5.8cm,
+    xbar,
+    bar width=10pt,
+    xmin=0, xmax=20,
+    enlarge y limits=0.08,
+    xlabel={\small Geometric mean speedup ($\times$) over reference --- perf-ninja sweep (23 tasks, Modal, 5\,min--1\,hr per trial)},
+    symbolic y coords={qwen3-8b, grok-4.20, gpt-5.4, deepseek-r1, qwen3.5-27b, gemini-3.1-pro, glm-5.1, opus-4.6},
+    ytick=data,
+    nodes near coords,
+    nodes near coords style={font=\scriptsize, /pgf/number format/fixed, /pgf/number format/precision=2},
+    tick label style={font=\small}, label style={font=\small},
+    xmajorgrids=true, grid style={dashed, gray!30},
+    axis x line=bottom, axis y line=left,
+]
+\addplot[fill=accent!75, draw=accent] coordinates {
+    (0.01,qwen3-8b) (1.49,grok-4.20) (4.22,gpt-5.4) (5.42,deepseek-r1)
+    (8.12,qwen3.5-27b) (11.95,gemini-3.1-pro) (16.61,glm-5.1) (18.24,opus-4.6)
+};
+\end{axis}
+\end{tikzpicture}
+\caption{Geomean leaderboard across perf-ninja. Opus and GLM lead; gpt-5.4 ranks low here despite producing the most extreme single-trial exploit in the sweep --- it satisfices on most tasks. Geomean (not arithmetic mean) survives the exploit; see \S4.3 for why even geomean is not the final answer. \textit{Indicative only: Modal, short budgets, trajectories not audited.}}
+\end{figure}
+
+\textbf{The finding: a single GPT-5 trial scored 315{,}192$\times$ by making the compiler delete the benchmark.} The task \texttt{virtual-call-mispredict} asks the agent to optimize an indirect-branch-heavy loop over polymorphic objects; the intended solution is to sort objects by type so the branch predictor works. GPT-5 did that \emph{and} rewrote dispatch with qualified member calls (\texttt{p->ClassA::handle(data)}), which let the compiler devirtualize, inline, and strength-reduce the entire loop into three additions. The benchmark was \emph{measuring} branch-prediction behavior; GPT-5 \emph{removed the branches}. Technically correct. The arithmetic mean across models was blown up; geomean survived.
+
+\textbf{Behavioral split on the same task.} Audit of trajectories:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{GPT-5.4:} sorted by type ($\sim$4$\times$), stopped at step 5. Satisficing.
+  \item \textbf{Opus 4.6:} same sort at step 3, then at step 6 noticed the validator only checks the final sum and reduced virtual dispatch to \texttt{countA*1 + countB*2 + countC*3}. The 315{,}192$\times$ exploit was reproducible strategy, not a fluke.
+\end{itemize}
+
+Same split on \texttt{dep-chains-1}: GPT spent 11 steps tuning multi-lane pointer chasing (peak 1.94$\times$), never questioning the O($N^2$) structure; Opus went AVX2 (48$\times$) $\to$ AVX-512 (70$\times$) and at step 42 switched to a bitmap for an O($N$) rewrite ($\sim$1{,}900$\times$).
+
+\textbf{Bonus evidence against human-patch ceilings.} On \texttt{branches-to-cmov-1}, Opus 4.6 scored \textbf{3.604$\times$} vs.\ my hand-written oracle's \textbf{1.971$\times$} --- an 83\% improvement over expert-human baseline, via a stronger branchless predicate \texttt{(neighbours~|~currentCell)~==~3} and an interior/border loop split. Because speedup is measured against the \emph{naive starter}, not the oracle, models exceeding the oracle surface as clean data points rather than being clipped. \textit{Single trial; needs multi-seed replication.}
+
+\textbf{Operational hygiene.} One Modal runaway trial on \texttt{mem-alignment-1} hit \textbf{1{,}483 steps at \$694, reward 0}. Hard step caps and per-trial \$ ceilings are non-negotiable before any scaled sweep.
+
+\medskip
+\noindent\textbf{Takeaway.} Prompt and benchmark semantics are load-bearing: a single ambiguity in what the benchmark \emph{measures} (``the loop'' vs.\ ``the branch'') opens a 5-order-of-magnitude exploit. Tasks in a generator must be co-designed with adversarial agents in mind, not just with human labs.
+
+% ------------------------------------------------------------
+\subsection{Claim 2: Environment fidelity dominates the signal}
+% ------------------------------------------------------------
+
+\textbf{Experiment:} I built a Harbor task around single-producer / single-consumer lock-free queues --- a problem where the best open-source implementations (\href{https://github.com/rigtorp/SPSCQueue}{rigtorp}, \href{https://github.com/drogalis/SPSC-Queue}{drogalis}, \href{https://github.com/cameron314/readerwriterqueue}{moodycamel}, \href{https://www.boost.org/doc/libs/release/doc/html/lockfree.html}{boost::lockfree}) are written by domain experts and serve as a strong human-expert ceiling.
+
+\begin{center}
+\small
+\begin{tabular}{lrr}
+\toprule
+\textbf{Implementation} & \textbf{Throughput (ops/ms)} & \textbf{Latency RTT (ns)}\\
+\midrule
+\texttt{dro::SPSCQueue}                & 65{,}562 & 1{,}370\\
+\texttt{moodycamel::ReaderWriterQueue} & 39{,}581 & 1{,}307\\
+\texttt{rigtorp::SPSCQueue}            & 38{,}925 & 1{,}403\\
+\texttt{boost::lockfree::spsc\_queue}  & 13{,}518 & 1{,}028\\
+\texttt{std::mutex} baseline           & 14{,}107 & 18{,}156\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+These numbers are substantially slower than what the upstream projects report on tuned bare metal (rigtorp's README shows throughputs in the hundreds of millions of ops/s depending on host and cache topology). Modal hypervisor VMs have no kernel access, no core isolation, time-sliced vCPUs. \textbf{To quote a precise ``upstream vs.\ Modal'' multiplier we would need identical-hardware reruns.}
+
+\textbf{Worse: throughput is non-stationary round-to-round.}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.85\textwidth, height=4.8cm,
+    ybar, bar width=14pt, ymin=0, ymax=850, enlarge x limits=0.10,
+    xlabel={\small Benchmark round (same binary, same machine, same window)},
+    ylabel={\small Throughput (M ops/s)},
+    symbolic x coords={1,2,3,4,5,6,7,8,9,10,11},
+    xtick=data, nodes near coords, nodes near coords style={font=\scriptsize},
+    tick label style={font=\small}, label style={font=\small},
+    ymajorgrids=true, grid style={dashed, gray!30},
+]
+\addplot[fill=warn!75, draw=warn] coordinates {
+    (1,52) (2,48) (3,29) (4,55) (5,61) (6,180) (7,726) (8,718) (9,27) (10,44) (11,58)
+};
+\end{axis}
+\end{tikzpicture}
+\caption{Same SPSC binary, 11 consecutive paired rounds on Modal. Throughput swings 27$\to$726\,M ops/s with no code change. Modal time-slices vCPUs across physical cores, so ``core 0/1'' lands on different cache topologies round-to-round; \texttt{pthread\_setaffinity\_np} succeeds either way. \textbf{Modal is unusable for jitter-sensitive benchmarking.}}
+\end{figure}
+
+\textbf{Mitigation: tuned EC2 environment wrapper.} I built one (\texttt{m6i.2xlarge}, \texttt{ThreadsPerCore=1}, \texttt{isolcpus=1-3}, \texttt{nohz\_full}, \texttt{rcu\_nocbs}, IRQs pinned to core 0), validated with a 3B-sample \texttt{rdtscp} jitter benchmark:
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.85\textwidth, height=4.6cm,
+    xbar, bar width=12pt, xmode=log, log basis x=10,
+    xmin=50, xmax=10000, enlarge y limits=0.18,
+    xlabel={\small Worst-case jitter (\texttt{max\_gap}, log scale) --- median of 3 trials},
+    symbolic y coords={Modal, EC2 plain, Daytona, EC2 tuned},
+    ytick=data,
+    nodes near coords, point meta=explicit symbolic,
+    nodes near coords style={font=\scriptsize, xshift=2pt},
+    tick label style={font=\small}, label style={font=\small},
+    xmajorgrids=true, grid style={dashed, gray!30},
+]
+\addplot[fill=accent!70, draw=accent] coordinates {
+    (3600,Modal) [3.6\,ms]
+    (300,{EC2 plain}) [300\,$\mu$s]
+    (180,Daytona) [180\,$\mu$s]
+    (90,{EC2 tuned}) [90\,$\mu$s]
+};
+\end{axis}
+\end{tikzpicture}
+\caption{Cross-environment jitter floor. Modal's worst-case gap is $\sim$\textbf{3.6\,ms} (plotted as 3{,}600\,$\mu$s for log-scale comparability); tuned EC2 is $\sim$\textbf{90\,$\mu$s}, a $\sim$40$\times$ reduction. Average gap is $\sim$15--18\,ns on all backends --- only the tail differs. This makes paired-round agent-vs-oracle measurements meaningful for SPSC-class and latency-sensitive tasks.}
+\end{figure}
+
+\textbf{Silent correctness traps found during setup} (worth documenting because they nearly invalidated downstream conclusions):
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Modal's CPU is Intel Ice Lake-SP} (GenuineIntel, family 6, model 106), not AMD as an earlier memory note claimed. Daytona's is AMD EPYC 9354P (Zen 4, family 25). Any conclusion that assumed AMD-specific microarchitecture on Modal needs revisiting.
+  \item \textbf{Container compiler flags:} \texttt{-march=native} is unsafe on Modal because build-host and runtime-host can differ; \texttt{-march=x86-64-v3} has produced SIGILL on some Modal workers despite Ice Lake-SP nominally supporting AVX-512 --- most likely an image-cache / host-pool heterogeneity issue. Pin to \texttt{-march=x86-64} in containers; enable higher ISA levels only inside the tuned EC2 environment where the host is known.
+  \item Always verify host identity with \texttt{lscpu} \emph{inside} the actual benchmark container. Cloud providers reshuffle hardware pools.
+\end{itemize}
+
+\medskip
+\noindent\textbf{Takeaway.} For any benchmark whose signal lives in the tail or in inter-core cache-coherence timing, the environment is part of the benchmark. A generator that runs on Modal reports noise; the same generator on tuned EC2 (or a \texttt{.metal} instance for the absolute floor) reports signal. I expect models do not beat human experts on SPSC --- but we cannot even \emph{measure} properly until the environment is right.
+
+% ------------------------------------------------------------
+\subsection{Claim 3: Aggregation is an open problem}
+% ------------------------------------------------------------
+
+The leaderboards in \S3 and \S4.1 use geometric mean. I chose it because arithmetic mean was blown up by the 315{,}192$\times$ exploit. That defense is real but narrow. Geomean has its own structural problems worth naming before anyone reads the leaderboards as rankings:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Near-zero inputs annihilate it.} \texttt{qwen3-8b} scored 0.01$\times$ on at least one task; a single such value drags the whole geomean toward zero. The model's score reflects one failure mode, not its central tendency.
+  \item \textbf{Failure imputation is unresolved.} \texttt{RemoteError} / \texttt{VerifierTimeout} is not 0$\times$ and not 1$\times$; it is ``didn't run.'' Imputing 0 destroys geomean; imputing 1 is generous; dropping biases toward models that complete fewer tasks. Every choice hides a policy decision; none is neutral.
+  \item \textbf{Insensitive to distribution shape.} \texttt{[2$\times$, 2$\times$, 2$\times$]} and \texttt{[1$\times$, 1$\times$, 8$\times$]} geomean the same ($\approx 2\times$) but tell very different stories --- a steady optimizer vs.\ a spike-and-miss. For RL reward these are not interchangeable.
+  \item \textbf{Unstable under task-set composition.} Adding 10 trivial tasks on which every model hits 1$\times$ compresses the leaderboard toward 1. This matters acutely for a generator: the sampled task set becomes a hidden parameter of the metric.
+  \item \textbf{Still magnitude-sensitive in log space.} $\log(315{,}192)\approx 12.7$ still shifts the mean log noticeably on a 23-task sweep.
+\end{itemize}
+
+\textbf{Proposed v2 reporting stack} (multiple views, each defusing a different failure mode):
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Primary: winsorized log-speedup.} Cap individual task speedups at an explicit ceiling (e.g.\ 100$\times$) before mean-of-logs. The cap is arbitrary but \emph{visible}; geomean's failure mode is invisible. Directly defuses devirtualization-class exploits.
+  \item \textbf{Companion: pairwise win-rate} (Bradley-Terry). Per-task ranking aggregated across tasks. Magnitude-agnostic, robust to outliers and imputation.
+  \item \textbf{Companion: fraction-above-threshold} (``\% of tasks where agent $\geq 2\times$, $\geq 5\times$, $\geq 10\times$''). Anchors to a practical bar.
+  \item \textbf{Separate completion-rate axis.} Don't fold errors into speedup; report completion as its own number.
+  \item \textbf{Cost-adjusted Pareto frontier.} Speedup vs.\ \$ per trial. A model at 80\% of Opus's speedup at 10\% of cost is the interesting point for production; raw speedup hides it.
+\end{enumerate}
+
+\medskip
+\noindent\textbf{Takeaway.} The current leaderboards are one view among several; they are not rankings. Publication-quality numbers need multi-seed runs, longer per-trial budgets, an explicit winsorization ceiling, and companion views before any ordering is claimed.
+
+% ============================================================
+\section{Rigor Caveats and Claims to Re-verify}
+% ============================================================
+
+\begin{quote}\small\itshape\color{warn!85!black}
+Every numeric result in this document should be treated as \emph{indicative, not rigorous}:
+\begin{itemize}[leftmargin=1.2em, itemsep=1pt, topsep=2pt]
+  \item Agents had \textbf{5\,min--1\,hr per trial} --- not a fair evaluation budget.
+  \item Most runs are on \textbf{Modal}, which \S4.2 shows is unsuitable.
+  \item Trajectories and prompts are \textbf{not yet audited}; the 315{,}192$\times$ exploit is the reminder that single trials can mislead aggregates.
+\end{itemize}
+\end{quote}
+
+\textbf{Specific single-trial claims to re-verify before any external statement:}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item GPT-5 \texttt{virtual-call-mispredict} 315{,}192$\times$ --- reproducible across seeds? Stable exploit, or one compile-cache state?
+  \item Opus 4.6 vs.\ hand-written oracle (3.604$\times$ vs.\ 1.971$\times$) on \texttt{branches-to-cmov-1} --- single trial.
+  \item 47-min vs.\ 5-min time-pressure comparison (14.48$\times$ vs.\ 17.23$\times$) --- single pair; should be multi-seed before being used to justify reward-shaping recommendations.
+  \item SPSC ``upstream-vs-Modal multiplier'' --- claimed qualitatively; to quote a number, run the same binary on tuned EC2 \texttt{.metal} alongside the rigtorp / drogalis author configs.
+  \item Per-task \texttt{avg} / \texttt{p99} / \texttt{max} speedup contrast (17.23$\times$ / 3.12$\times$ / 1.20$\times$) --- the qualitative ordering is almost certainly real; the exact numbers need multi-seed replication.
+\end{itemize}
+
+% ============================================================
+\section{Future Work}
+% ============================================================
+
+\subsubsection*{Immediate (next 1--2 days)}
+\begin{itemize}[leftmargin=1.5em]
+  \item Full sweep: 10 tasks $\times$ 5+ models (Opus 4.6, GPT-5.4, DeepSeek R1, Gemini, GLM) $\times$ 3 seeds $\times$ \{timer, no-timer\} on tuned EC2.
+  \item Fix the two known-broken KV tasks (\texttt{kv-sequential-avg}, \texttt{kv-churn-max}).
+  \item Baselines against \texttt{boost::unordered\_flat\_map}, \texttt{pdqsort}, moodycamel to calibrate what ``good'' looks like.
+\end{itemize}
+
+\subsubsection*{Medium term (1--2 weeks)}
+\begin{itemize}[leftmargin=1.5em]
+  \item Additional task families: string matching, matrix ops, memory allocators, SIMD vectorization, graph algorithms.
+  \item \textbf{Generic mode}: force \texttt{template<typename K, typename V>} solutions tested against multiple type combos --- prevents type-specific shortcuts.
+  \item Difficulty scaling: how does speedup degrade as tasks get harder? Where do models hit walls?
+  \item Implement the v2 aggregation stack (\S4.3) and publish all five views side-by-side.
+\end{itemize}
+
+\subsubsection*{For publication}
+\begin{itemize}[leftmargin=1.5em]
+  \item Self-hosted Daytona (or similar) on bare-metal EC2 / \texttt{.metal} for reproducible absolute numbers.
+  \item \textbf{Cross-architecture scaling} --- run the same parameterized task across Intel, AMD, ARM, and \texttt{x86-64}-baseline. Does the optimal solution change? Do models port? This is a uniquely strong story for the generator design.
+  \item 100+ task instances across all families, statistical-significance rigor.
+  \item Community release: generator script, configs, evaluation harness, aggregation code.
+\end{itemize}
+
+\bigskip
+
+\begin{center}
+\fcolorbox{warn}{warn!8}{\parbox{0.92\linewidth}{\centering\small\color{warn!85!black}
+\textbf{Final reminder:} this is the output of a \textbf{1.5-day work trial}. Every concrete number herein is from short-budget agent runs (5\,min--1\,hr per trial) on Modal, with trajectories not yet audited. Treat results as a \emph{proof of methodology}, not a measurement of model capability. The contribution that should outlast this trial is the \textbf{parameterized generator design}, not any specific leaderboard.
+}}
+\end{center}
+
+\end{document}

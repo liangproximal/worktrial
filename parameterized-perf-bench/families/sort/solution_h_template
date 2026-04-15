@@ -1,0 +1,12 @@
+#pragma once
+#include <cstdint>
+#include <cstddef>
+#include <cstring>
+#include <vector>
+#include <string>
+
+{{ELEMENT_TYPE_DEF}}
+
+// Sort the vector in ascending order.
+// For struct Element: sort by key, stable with respect to original order for equal keys.
+void do_sort(std::vector<Element>& data);

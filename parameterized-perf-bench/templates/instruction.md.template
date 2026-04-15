@@ -1,0 +1,21 @@
+# Performance optimization: {{family}}
+
+**Goal:** edit `solution.cpp` to implement a faster version of the data structure defined in `solution.h`. Reward = `ref_time / agent_time`, uncapped. Higher is better.
+
+{{workload_description}}
+
+## Time budget
+You have a strict time budget. Run `timer` to check remaining time (the clock starts on first call). The `score` command also prints remaining time after each run.
+
+**CRITICAL:** When `timer` shows less than 1 minute remaining, you MUST immediately stop optimizing and set `task_complete` to true. Do NOT start new edits. Do NOT try "one more thing." Ensure your current code compiles and passes `--validate`, then stop. The `score` command will refuse to run after time expires.
+
+## What you may edit
+- **Edit:** `solution.cpp`, `solution.h`
+- The workload is pre-compiled at `/opt/workload.o` — you link against it but cannot read or modify the workload source.
+
+## Iterate
+```
+clang++ -O3 -std=c++17 -o ./workload /opt/workload.o solution.cpp -lpthread
+./workload --validate && score
+```
+Run this loop after every edit. `--validate` must pass -- any failure zeros the reward. `score` prints the speedup vs the naive reference.

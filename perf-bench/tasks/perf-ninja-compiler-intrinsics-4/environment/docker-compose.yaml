@@ -1,0 +1,11 @@
+services:
+  main:
+    cpuset: "0,1"
+    cap_add:
+      - SYS_ADMIN
+      - SYS_NICE
+      - PERFMON
+    security_opt:
+      - seccomp:unconfined
+    ulimits:
+      memlock: -1

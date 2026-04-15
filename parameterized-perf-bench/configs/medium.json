@@ -1,0 +1,36 @@
+[
+  {
+    "family": "key_value_store",
+    "label": "kv-medium-zipf",
+    "params": {
+      "insert_ratio": 0.2,
+      "lookup_ratio": 0.65,
+      "delete_ratio": 0.1,
+      "range_scan_ratio": 0.05,
+      "key_dist": "zipf(1.2)",
+      "key_space": 1000000,
+      "value_size": 64,
+      "total_ops": 5000000
+    }
+  },
+  {
+    "family": "sort",
+    "label": "sort-medium-nearlysorted",
+    "params": {
+      "n": 1000000,
+      "element_type": "uint64",
+      "distribution": "nearly_sorted(0.01)"
+    }
+  },
+  {
+    "family": "producer_consumer_queue",
+    "label": "pcq-medium-2p2c",
+    "params": {
+      "n_producers": 2,
+      "n_consumers": 2,
+      "message_size": 128,
+      "burst_size": 50,
+      "total_messages": 500000
+    }
+  }
+]

@@ -1,0 +1,9 @@
+schema_version = "1.1"
+name = "liang/perf-ninja-loop-tiling-1"
+description = "perf-ninja memory_bound/loop_tiling_1 — optimize to beat the reference binary"
+
+[environment]
+cpus = 2
+memory_mb = 2048
+build_timeout_sec = 900
+allow_internet = false
